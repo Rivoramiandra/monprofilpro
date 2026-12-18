@@ -1,3 +1,4 @@
+
 import type { Request, Response, NextFunction } from 'express'
 import { verifyToken } from '../utils/jwt.js'
 import { prisma } from '../config/database.js'
@@ -18,7 +19,16 @@ export const requireAdmin = async (
   }
 
   try {
-    const token = authorization.split(' ')[1]
+    const token = authorization.slice(7).trim()
+
+    if (!token) {
+      res.status(401).json({
+        success: false,
+        message: 'Token manquant.',
+      })
+      return
+    }
+
     const payload = verifyToken(token)
 
     const admin = await prisma.admin.findUnique({
