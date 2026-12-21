@@ -1,9 +1,12 @@
-import 'dotenv/config';
+﻿import 'dotenv/config';
 import { defineConfig } from 'prisma/config';
-const databaseUrl = process.env.DATABASE_URL;
+
+const databaseUrl = process.env.DIRECT_URL;
+
 if (!databaseUrl) {
-    throw new Error('DATABASE_URL est absente du fichier .env');
+    throw new Error('DIRECT_URL est absente du fichier .env');
 }
+
 export default defineConfig({
     schema: 'prisma/schema.prisma',
     migrations: {
@@ -13,4 +16,3 @@ export default defineConfig({
         url: databaseUrl,
     },
 });
-//# sourceMappingURL=prisma7.config.js.map
