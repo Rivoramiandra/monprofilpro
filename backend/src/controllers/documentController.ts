@@ -11,12 +11,16 @@ import {
   updateDocumentSchema,
 } from '../validators/documentValidator.js'
 
-// Upload du fichier sur Cloudinary
+// ========================================
+// UPLOAD DU FICHIER SUR CLOUDINARY
+// ========================================
+
 const uploadToCloudinary = (
   file: Express.Multer.File,
 ): Promise<UploadApiResponse> => {
   return new Promise((resolve, reject) => {
-    const extension = file.originalname.split('.').pop()?.toLowerCase() || 'pdf'
+    const extension =
+      file.originalname.split('.').pop()?.toLowerCase() || 'pdf'
 
     const uploadStream = cloudinary.uploader.upload_stream(
       {
@@ -43,13 +47,23 @@ const uploadToCloudinary = (
   })
 }
 
+// ========================================
 // GET /api/documents
-// Liste publique des documents actifs
-export const getDocuments = async (_req: Request, res: Response) => {
+// LISTE PUBLIQUE DES DOCUMENTS ACTIFS
+// ========================================
+
+export const getDocuments = async (
+  _req: Request,
+  res: Response,
+) => {
   try {
     const documents = await prisma.document.findMany({
-      where: { isActive: true },
-      orderBy: { createdAt: 'desc' },
+      where: {
+        isActive: true,
+      },
+      orderBy: {
+        createdAt: 'desc',
+      },
       select: {
         id: true,
         title: true,
@@ -75,16 +89,24 @@ export const getDocuments = async (_req: Request, res: Response) => {
   }
 }
 
+// ========================================
 // GET /api/documents/cv
-// Récupération du CV actif
-export const getCV = async (_req: Request, res: Response) => {
+// RÉCUPÉRER LE CV ACTIF
+// ========================================
+
+export const getCV = async (
+  _req: Request,
+  res: Response,
+) => {
   try {
     const cv = await prisma.document.findFirst({
       where: {
         type: 'CV',
         isActive: true,
       },
-      orderBy: { createdAt: 'desc' },
+      orderBy: {
+        createdAt: 'desc',
+      },
       select: {
         id: true,
         title: true,
@@ -115,12 +137,20 @@ export const getCV = async (_req: Request, res: Response) => {
   }
 }
 
+// ========================================
 // GET /api/documents/admin
-// Liste complète pour l'administration
-export const getAllDocuments = async (_req: Request, res: Response) => {
+// LISTE COMPLÈTE POUR L'ADMINISTRATION
+// ========================================
+
+export const getAllDocuments = async (
+  _req: Request,
+  res: Response,
+) => {
   try {
     const documents = await prisma.document.findMany({
-      orderBy: { createdAt: 'desc' },
+      orderBy: {
+        createdAt: 'desc',
+      },
     })
 
     return res.status(200).json({
@@ -138,7 +168,11 @@ export const getAllDocuments = async (_req: Request, res: Response) => {
   }
 }
 
+// ========================================
 // GET /api/documents/:id
+// RÉCUPÉRER UN DOCUMENT ACTIF
+// ========================================
+
 export const getDocumentById = async (
   req: Request,
   res: Response,
@@ -181,8 +215,11 @@ export const getDocumentById = async (
   }
 }
 
+// ========================================
 // POST /api/documents
-// Upload d'un document
+// IMPORTER UN DOCUMENT OU REMPLACER LE CV
+// ========================================
+
 export const createDocument = async (
   req: Request,
   res: Response,
@@ -208,7 +245,9 @@ export const createDocument = async (
     }
 
     const profile = await prisma.profile.findFirst({
-      select: { id: true },
+      select: {
+        id: true,
+      },
     })
 
     if (!profile) {
@@ -218,29 +257,51 @@ export const createDocument = async (
       })
     }
 
+    // Upload du nouveau fichier sur Cloudinary
     const uploadedFile = await uploadToCloudinary(req.file)
     uploadedPublicId = uploadedFile.public_id
 
-    const document = await prisma.document.create({
-      data: {
-        title: validation.data.title,
-        type: validation.data.type,
-        fileUrl: uploadedFile.secure_url,
-        publicId: uploadedFile.public_id,
-        fileName: req.file.originalname,
-        profileId: profile.id,
-      },
+    // Transaction : archivage de l'ancien CV
+    // et création du nouveau document.
+    const document = await prisma.$transaction(async (tx) => {
+      if (validation.data.type === 'CV') {
+        await tx.document.updateMany({
+          where: {
+            profileId: profile.id,
+            type: 'CV',
+            isActive: true,
+          },
+          data: {
+            isActive: false,
+          },
+        })
+      }
+
+      return tx.document.create({
+        data: {
+          title: validation.data.title,
+          type: validation.data.type,
+          fileUrl: uploadedFile.secure_url,
+          publicId: uploadedFile.public_id,
+          fileName: req.file!.originalname,
+          profileId: profile.id,
+          isActive: true,
+        },
+      })
     })
 
     return res.status(201).json({
       success: true,
-      message: 'Document téléversé avec succès.',
+      message:
+        validation.data.type === 'CV'
+          ? 'Nouveau CV importé avec succès. L’ancien CV a été archivé.'
+          : 'Document téléversé avec succès.',
       document,
     })
   } catch (error) {
     console.error('Erreur createDocument:', error)
 
-    // Nettoyage Cloudinary si l'enregistrement PostgreSQL échoue
+    // Nettoyage Cloudinary si la transaction échoue
     if (uploadedPublicId) {
       try {
         await cloudinary.uploader.destroy(uploadedPublicId, {
@@ -258,8 +319,11 @@ export const createDocument = async (
   }
 }
 
+// ========================================
 // PUT /api/documents/:id
-// Modification des métadonnées
+// MODIFIER LES MÉTADONNÉES
+// ========================================
+
 export const updateDocument = async (
   req: Request,
   res: Response,
@@ -285,7 +349,9 @@ export const updateDocument = async (
     }
 
     const existingDocument = await prisma.document.findUnique({
-      where: { id },
+      where: {
+        id,
+      },
     })
 
     if (!existingDocument) {
@@ -296,21 +362,49 @@ export const updateDocument = async (
     }
 
     const updateData = {
-  ...(validation.data.title !== undefined && {
-    title: validation.data.title,
-  }),
-  ...(validation.data.type !== undefined && {
-    type: validation.data.type,
-  }),
-  ...(validation.data.isActive !== undefined && {
-    isActive: validation.data.isActive,
-  }),
-}
+      ...(validation.data.title !== undefined && {
+        title: validation.data.title,
+      }),
+      ...(validation.data.type !== undefined && {
+        type: validation.data.type,
+      }),
+      ...(validation.data.isActive !== undefined && {
+        isActive: validation.data.isActive,
+      }),
+    }
 
-const document = await prisma.document.update({
-  where: { id },
-  data: updateData,
-})
+    const willBeActive =
+      validation.data.isActive ?? existingDocument.isActive
+
+    const willBeCV =
+      validation.data.type ?? existingDocument.type
+
+    const document = await prisma.$transaction(async (tx) => {
+      // Si ce document devient un CV actif,
+      // archiver les autres CV actifs du profil.
+      if (willBeActive && willBeCV === 'CV') {
+        await tx.document.updateMany({
+          where: {
+            profileId: existingDocument.profileId,
+            type: 'CV',
+            isActive: true,
+            id: {
+              not: id,
+            },
+          },
+          data: {
+            isActive: false,
+          },
+        })
+      }
+
+      return tx.document.update({
+        where: {
+          id,
+        },
+        data: updateData,
+      })
+    })
 
     return res.status(200).json({
       success: true,
@@ -327,8 +421,11 @@ const document = await prisma.document.update({
   }
 }
 
+// ========================================
 // DELETE /api/documents/:id
-// Suppression Cloudinary + PostgreSQL
+// SUPPRIMER CLOUDINARY + POSTGRESQL
+// ========================================
+
 export const deleteDocument = async (
   req: Request,
   res: Response,
@@ -344,7 +441,9 @@ export const deleteDocument = async (
     }
 
     const existingDocument = await prisma.document.findUnique({
-      where: { id },
+      where: {
+        id,
+      },
     })
 
     if (!existingDocument) {
@@ -357,10 +456,15 @@ export const deleteDocument = async (
     if (existingDocument.publicId) {
       const deletion = await cloudinary.uploader.destroy(
         existingDocument.publicId,
-        { resource_type: 'raw' },
+        {
+          resource_type: 'raw',
+        },
       )
 
-      if (deletion.result !== 'ok' && deletion.result !== 'not found') {
+      if (
+        deletion.result !== 'ok' &&
+        deletion.result !== 'not found'
+      ) {
         return res.status(502).json({
           success: false,
           message: 'Impossible de supprimer le fichier sur Cloudinary.',
@@ -369,7 +473,9 @@ export const deleteDocument = async (
     }
 
     await prisma.document.delete({
-      where: { id },
+      where: {
+        id,
+      },
     })
 
     return res.status(200).json({
