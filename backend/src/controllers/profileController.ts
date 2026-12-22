@@ -3,6 +3,12 @@ import type { Request, Response } from 'express'
 import { prisma } from '../config/database.js'
 import { profileSchema } from '../validators/profileValidator.js'
 
+
+import { randomUUID } from 'node:crypto'
+import type { UploadApiResponse } from 'cloudinary'
+import cloudinary from '../config/cloudinary.js'
+
+
 // ========================================
 // RÉCUPÉRER LE PROFIL PUBLIC
 // GET /api/profile
@@ -108,6 +114,96 @@ const data = {
     return res.status(500).json({
       success: false,
       message: 'Erreur lors de l’enregistrement du profil',
+    })
+  }
+}
+
+
+const uploadAvatarToCloudinary = (
+  file: Express.Multer.File,
+): Promise<UploadApiResponse> => {
+  return new Promise((resolve, reject) => {
+    const uploadStream = cloudinary.uploader.upload_stream(
+      {
+        folder: 'portfolio/profile',
+        resource_type: 'image',
+        public_id: randomUUID(),
+      },
+      (error, result) => {
+        if (error) {
+          reject(error)
+          return
+        }
+
+        if (!result) {
+          reject(new Error('Cloudinary n’a retourné aucun résultat.'))
+          return
+        }
+
+        resolve(result)
+      },
+    )
+
+    uploadStream.end(file.buffer)
+  })
+}
+
+export const uploadProfileAvatar = async (
+  req: Request,
+  res: Response,
+) => {
+  let uploadedPublicId: string | undefined
+
+  try {
+    if (!req.file) {
+      return res.status(400).json({
+        success: false,
+        message: 'Veuillez sélectionner une photo.',
+      })
+    }
+
+    const profile = await prisma.profile.findFirst({
+      select: { id: true },
+    })
+
+    if (!profile) {
+      return res.status(404).json({
+        success: false,
+        message: 'Profil introuvable.',
+      })
+    }
+
+    const uploadedFile = await uploadAvatarToCloudinary(req.file)
+    uploadedPublicId = uploadedFile.public_id
+
+    const updatedProfile = await prisma.profile.update({
+      where: { id: profile.id },
+      data: {
+        avatarUrl: uploadedFile.secure_url,
+      },
+    })
+
+    return res.status(200).json({
+      success: true,
+      message: 'Photo de profil mise à jour avec succès.',
+      profile: updatedProfile,
+    })
+  } catch (error) {
+    console.error('Erreur uploadProfileAvatar:', error)
+
+    if (uploadedPublicId) {
+      try {
+        await cloudinary.uploader.destroy(uploadedPublicId, {
+          resource_type: 'image',
+        })
+      } catch (cleanupError) {
+        console.error('Erreur nettoyage Cloudinary:', cleanupError)
+      }
+    }
+
+    return res.status(500).json({
+      success: false,
+      message: 'Erreur lors du téléversement de la photo.',
     })
   }
 }
